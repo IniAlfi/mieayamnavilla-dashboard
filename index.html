@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Mie Ayam Navilla — Dashboard</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+<style>
+  * { font-family: 'Inter', sans-serif; }
+  :root { --orange:#D4720A; --dark:#7C3A00; --cream:#FFFBF5; --light:#FEF3E2; }
+  body { background:var(--cream); }
+  .sidebar { transition:transform 0.3s ease; }
+  .page { display:none; }
+  .page.active { display:block; }
+  .nav-item { transition:all 0.2s; }
+  .nav-item.active { background:var(--dark); color:white; }
+  .nav-item:not(.active):hover { background:var(--light); }
+  #loading-overlay { position:fixed; inset:0; z-index:9999; background:rgba(255,251,245,0.95); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:16px; }
+  #loading-overlay.hidden { display:none; }
+  .spinner { width:48px; height:48px; border:4px solid #fde8c8; border-top-color:var(--dark); border-radius:50%; animation:spin 0.8s linear infinite; }
+  @keyframes spin { to{transform:rotate(360deg)} }
+  .toast { position:fixed; bottom:80px; right:20px; z-index:9000; transform:translateX(130%); transition:transform 0.3s ease; }
+  .toast.show { transform:translateX(0); }
+  @media (max-width:767px) {
+    .toast { bottom:auto; top:80px; right:12px; left:12px; transform:translateY(-120px); }
+    .toast.show { transform:translateY(0); }
+  }
+  .modal-backdrop { position:fixed; inset:0; background:rgba(0,0,0,0.45); z-index:1000; display:flex; align-items:center; justify-content:center; opacity:0; pointer-events:none; transition:opacity 0.2s; }
+  .modal-backdrop.open { opacity:1; pointer-events:all; }
+  .chart-container { position:relative; height:220px; }
+  .badge-rec { background:#D4720A; color:white; font-size:10px; padding:1px 6px; border-radius:99px; font-weight:700; }
+  .badge-sea { background:#4CAF50; color:white; font-size:10px; padding:1px 6px; border-radius:99px; font-weight:700; }
+  ::-webkit-scrollbar { width:6px; }
+  ::-webkit-scrollbar-track { background:#fef3e2; }
+  ::-webkit-scrollbar-thumb { background:#D4720A; border-radius:3px; }
+  @media (max-width:768px) {
+    #sidebar { position:fixed; left:0; top:0; height:100vh; z-index:200; transform:translateX(-100%); }
+    #sidebar.mobile-open { transform:translateX(0); }
+    #bottom-nav { display:flex !important; }
+    #main-content { margin-left:0 !important; padding-bottom:70px; }
+  }
+  #bottom-nav { display:none; }
+  #kasir-mobile-fab { position:fixed; bottom:72px; left:0; right:0; z-index:90; padding:0 12px; display:none; }
+  #kasir-bottom-sheet { position:fixed; inset:0; z-index:150; flex-direction:column; justify-content:flex-end; pointer-events:none; opacity:0; transition:opacity 0.25s; display:none; }
+  #kasir-bottom-sheet.open { pointer-events:all; opacity:1; }
+  #kasir-sheet-backdrop { position:absolute; inset:0; background:rgba(0,0,0,0.45); }
+  #kasir-sheet-content { position:relative; background:white; border-radius:20px 20px 0 0; max-height:85vh; display:flex; flex-direction:column; transform:translateY(100%); transition:transform 0.35s cubic-bezier(.32,.72,0,1); }
+  #kasir-bottom-sheet.open #kasir-sheet-content { transform:translateY(0); }
+  #kasir-sheet-drag { width:40px; height:4px; background:#e5e7eb; border-radius:99px; margin:12px auto 6px; flex-shrink:0; }
+  #kasir-sheet-items { flex:1; overflow-y:auto; padding:0 16px 8px; }
+  #category-tabs { overflow-x:auto; }
+  #category-tabs::-webkit-scrollbar { display:none; }
+  .product-card { transition:all 0.18s; cursor:pointer; border-radius:18px; overflow:hidden; }
+  .product-card:hover { transform:translateY(-3px); box-shadow:0 12px 30px rgba(124,58,0,0.18); }
+  .product-card:active { transform:scale(0.96); }
+  .product-card .card-icon { width:48px; height:48px; border-radius:14px; display:flex; align-items:center; justify-content:center; font-size:22px; margin-bottom:10px; }
+  .product-card .add-btn { transition:background 0.15s; }
+  .product-card:hover .add-btn { background:#5c2a00 !important; }
+  .btn-orange { background:var(--dark); color:white; }
+  .btn-orange:hover { opacity:0.9; }
+  input[type="number"]::-webkit-inner-spin-button { -webkit-appearance:none; }
+  #sync-dot { width:8px; height:8px; border-radius:50%; background:#22c55e; display:inline-block; }
+  #sync-dot.syncing { background:#f59e0b; animation:pulse 1s infinite; }
+  #sync-dot.error { background:#ef4444; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+</style>
+</head>
+<body class="min-h-screen" style="background:#FFFBF5">
+
+<!-- LOADING -->
+<div id="loading-overlay">
+  <div class="text-4xl">🍜</div>
+  <div class="spinner"></div>
+  <p id="loading-text" class="text-sm font-medium" style="color:var(--dark)">Memuat data Navilla…</p>
+</div>
+
+<!-- SIDEBAR -->
+<aside id="sidebar" class="sidebar fixed left-0 top-0 h-full w-64 bg-white shadow-xl z-50 flex flex-col">
+  <div class="p-5 border-b" style="border-color:#fde8c8">
+    <div class="flex items-center gap-3">
+      <div class="w-11 h-11 rounded-xl flex items-center justify-center text-2xl" style="background:var(--dark)">🍜</div>
+      <div>
+        <h1 class="font-extrabold text-lg" style="color:var(--dark)">NAVILLA</h1>
+        <p class="text-xs text-gray-400">Mie Ayam Navilla</p>
+      </div>
+    </div>
+  </div>
+  <nav class="flex-1 p-4 space-y-1 overflow-y-auto">
+    <a href="#" class="nav-item active flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-white" onclick="return navigate('dashboard',this)"><span class="text-lg">📊</span> Dashboard</a>
+    <a href="#" class="nav-item flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-gray-600" onclick="return navigate('kasir',this)"><span class="text-lg">🛒</span> Kasir</a>
+    <a href="#" class="nav-item flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-gray-600" onclick="return navigate('menu',this)"><span class="text-lg">🍜</span> Menu & Produk</a>
+    <a href="#" class="nav-item flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-gray-600" onclick="return navigate('stok',this)"><span class="text-lg">📦</span> Stok & Bahan Baku</a>
+    <a href="#" class="nav-item flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-gray-600" onclick="return navigate('laporan',this)"><span class="text-lg">📈</span> Laporan & Analitik</a>
+    <a href="#" class="nav-item flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-gray-600" onclick="return navigate('settings',this)"><span class="text-lg">⚙️</span> Pengaturan</a>
+  </nav>
+  <div class="p-4 border-t flex items-center gap-2" style="border-color:#fde8c8">
+    <span id="sync-dot"></span>
+    <p id="sync-status" class="text-xs text-gray-400">Tersinkron</p>
+  </div>
+</aside>
+
+<div id="sidebar-overlay" class="fixed inset-0 bg-black/40 z-40 hidden" onclick="closeMobileSidebar()"></div>
+
+<!-- MAIN -->
+<div id="main-content" style="margin-left:256px;min-height:100vh;">
+  <header class="sticky top-0 z-30 bg-white/90 backdrop-blur border-b px-6 py-4 flex items-center justify-between" style="border-color:#fde8c8">
+    <div class="flex items-center gap-3">
+      <button class="md:hidden p-2 rounded-lg" style="background:#fef3e2" onclick="toggleMobileSidebar()">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+      <div>
+        <h2 id="page-title" class="font-bold text-gray-800 text-base">Dashboard</h2>
+        <p id="page-sub" class="text-xs text-gray-400"></p>
+      </div>
+    </div>
+    <div class="w-9 h-9 rounded-full flex items-center justify-center text-white text-sm font-bold" style="background:var(--dark)">N</div>
+  </header>
+
+  <main class="p-6">
+
+    <!-- DASHBOARD -->
+    <div id="page-dashboard" class="page active">
+      <div id="stock-alert-banner" class="hidden mb-5 p-4 rounded-xl flex items-center gap-3" style="background:#fef2f2;border:1px solid #fecaca">
+        <span class="text-xl">⚠️</span>
+        <div class="flex-1"><p class="font-semibold text-sm" style="color:#b91c1c">Peringatan Stok Rendah</p><p id="stock-alert-text" class="text-xs mt-0.5" style="color:#ef4444"></p></div>
+        <button onclick="navigate('stok',null)" class="text-xs font-semibold underline" style="color:#b91c1c">Lihat →</button>
+      </div>
+      <div class="mb-6">
+        <h3 id="greeting-text" class="text-xl font-extrabold text-gray-800"></h3>
+        <p id="greeting-date" class="text-sm text-gray-400 mt-0.5"></p>
+      </div>
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+        <div class="bg-white rounded-2xl p-5 shadow-sm" style="border:1px solid #fde8c8"><p class="text-xs text-gray-500 font-medium mb-1">Revenue Hari Ini</p><p id="stat-revenue" class="text-2xl font-extrabold" style="color:var(--dark)">Rp 0</p></div>
+        <div class="bg-white rounded-2xl p-5 shadow-sm" style="border:1px solid #fde8c8"><p class="text-xs text-gray-500 font-medium mb-1">Transaksi</p><p id="stat-trx" class="text-2xl font-extrabold text-gray-800">0</p></div>
+        <div class="bg-white rounded-2xl p-5 shadow-sm" style="border:1px solid #fde8c8"><p class="text-xs text-gray-500 font-medium mb-1">Avg. Order</p><p id="stat-avg" class="text-2xl font-extrabold" style="color:var(--orange)">Rp 0</p></div>
+        <div class="bg-white rounded-2xl p-5 shadow-sm" style="border:1px solid #fde8c8"><p class="text-xs text-gray-500 font-medium mb-1">Terlaris Hari Ini</p><p id="stat-bestseller" class="text-sm font-extrabold text-gray-800 leading-snug mt-1">—</p></div>
+      </div>
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-5 mb-5">
+        <div class="lg:col-span-2 bg-white rounded-2xl p-5 shadow-sm" style="border:1px solid #fde8c8">
+          <h4 class="font-bold text-gray-700 mb-4">Revenue 7 Hari Terakhir</h4>
+          <div class="chart-container"><canvas id="chart-revenue-7d"></canvas></div>
+        </div>
+        <div class="bg-white rounded-2xl p-5 shadow-sm" style="border:1px solid #fde8c8">
+          <div class="flex items-center justify-between mb-4">
+            <h4 class="font-bold text-gray-700">Transaksi Terbaru</h4>
+            <button onclick="navigate('kasir',null)" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-white" style="background:var(--dark)">🛒 Kasir</button>
+          </div>
+          <div id="recent-transactions"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- KASIR -->
+    <div id="page-kasir" class="page">
+      <div id="kasir-layout" class="flex gap-5" style="align-items:flex-start">
+        <div class="flex-1 min-w-0">
+          <div id="category-tabs" class="flex gap-2 mb-4 pb-1"></div>
+          <div id="product-grid" class="grid gap-3" style="grid-template-columns:repeat(3,1fr)"></div>
+        </div>
+        <div id="kasir-desktop-cart" class="bg-white rounded-2xl shadow-sm flex flex-col" style="width:300px;flex-shrink:0;border:1px solid #fde8c8;max-height:calc(100vh - 120px);position:sticky;top:90px">
+          <div class="p-4 border-b" style="border-color:#fde8c8">
+            <div class="flex items-center justify-between">
+              <h4 class="font-bold text-gray-800">🛒 Keranjang</h4>
+              <button onclick="resetCart()" class="text-xs text-gray-400 hover:text-red-500 transition-colors">Kosongkan</button>
+            </div>
+          </div>
+          <div id="cart-items" class="flex-1 overflow-y-auto p-4">
+            <div id="cart-empty" class="text-center py-10 text-gray-400"><p class="text-4xl mb-2">🍜</p><p class="text-sm">Keranjang kosong</p></div>
+          </div>
+          <div class="p-4 border-t" style="border-color:#fde8c8">
+            <div class="flex justify-between items-center mb-3">
+              <span class="font-semibold text-gray-600">Total</span>
+              <span id="cart-total" class="font-extrabold text-xl" style="color:var(--dark)">Rp 0</span>
+            </div>
+            <button onclick="processTransaction()" class="w-full py-3 rounded-xl text-white font-bold btn-orange">✅ Proses Transaksi</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MOBILE FAB -->
+    <div id="kasir-mobile-fab">
+      <button onclick="openMobileCart()" class="w-full py-4 rounded-2xl text-white font-bold flex items-center justify-between px-5 shadow-xl" style="background:var(--dark)">
+        <span class="flex items-center gap-2">🛒 Keranjang <span id="mobile-cart-count" class="w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold" style="background:rgba(255,255,255,0.3)">0</span></span>
+        <span id="mobile-cart-total-fab" class="font-extrabold">Rp 0</span>
+      </button>
+    </div>
+
+    <div id="kasir-bottom-sheet" onclick="handleSheetBackdropClick(event)">
+      <div id="kasir-sheet-backdrop"></div>
+      <div id="kasir-sheet-content">
+        <div id="kasir-sheet-drag"></div>
+        <div class="px-4 pb-2 flex items-center justify-between">
+          <h4 class="font-bold text-gray-800">🛒 Keranjang</h4>
+          <button onclick="closeMobileCart()" class="text-gray-400 text-sm">Tutup</button>
+        </div>
+        <div id="kasir-sheet-items" class="flex-1 overflow-y-auto"></div>
+        <div class="p-4 border-t" style="border-color:#fde8c8">
+          <div class="flex justify-between items-center mb-3">
+            <span class="font-semibold text-gray-600">Total</span>
+            <span id="cart-total-mobile" class="font-extrabold text-xl" style="color:var(--dark)">Rp 0</span>
+          </div>
+          <button onclick="processTransaction()" class="w-full py-4 rounded-xl text-white font-bold btn-orange">✅ Proses Transaksi</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MENU -->
+    <div id="page-menu" class="page">
+      <div class="flex items-center justify-between mb-5">
+        <h3 class="font-bold text-gray-700">Daftar Produk</h3>
+        <button onclick="openProductModal(null)" class="flex items-center gap-2 px-4 py-2 rounded-xl text-white text-sm font-semibold btn-orange">+ Tambah Produk</button>
+      </div>
+      <div class="bg-white rounded-2xl shadow-sm overflow-hidden" style="border:1px solid #fde8c8">
+        <div class="p-4 border-b" style="border-color:#fde8c8">
+          <input type="text" id="menu-search" placeholder="🔍 Cari produk..." class="w-full px-4 py-2 rounded-xl border text-sm focus:outline-none" style="border-color:#fde8c8" oninput="renderMenuTable()"/>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead><tr style="background:#fffaf3" class="text-left text-xs uppercase tracking-wide text-gray-500 font-semibold">
+              <th class="px-4 py-3">Produk</th><th class="px-4 py-3">Kategori</th><th class="px-4 py-3">Varian</th><th class="px-4 py-3">Harga</th><th class="px-4 py-3">Resep</th><th class="px-4 py-3">Status</th><th class="px-4 py-3">Aksi</th>
+            </tr></thead>
+            <tbody id="menu-table-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- STOK -->
+    <div id="page-stok" class="page">
+      <div class="flex items-center justify-between mb-5 flex-wrap gap-3">
+        <h3 class="font-bold text-gray-700">Stok & Bahan Baku</h3>
+        <div class="flex flex-wrap gap-2">
+          <button onclick="openStokModal(null)" class="flex items-center gap-2 px-4 py-2 rounded-xl text-white text-sm font-semibold btn-orange">+ Tambah Bahan</button>
+          <button onclick="openRestockModal()" class="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold border-2" style="color:var(--dark);border-color:var(--dark)">📥 Terima Stok</button>
+          <button onclick="exportStokPDF()" class="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold border-2" style="color:var(--dark);border-color:var(--dark)">📄 Export PDF</button>
+        </div>
+      </div>
+      <div id="stok-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"></div>
+    </div>
+
+    <!-- LAPORAN -->
+    <div id="page-laporan" class="page">
+      <div class="bg-white rounded-2xl p-4 shadow-sm mb-5 flex flex-wrap gap-3 items-center" style="border:1px solid #fde8c8">
+        <div class="flex gap-2">
+          <button onclick="setLapPeriod('week')" id="btn-week" class="px-4 py-2 rounded-xl text-sm font-medium btn-orange">Minggu Ini</button>
+          <button onclick="setLapPeriod('month')" id="btn-month" class="px-4 py-2 rounded-xl text-sm font-medium bg-gray-100 text-gray-600">Bulan Ini</button>
+          <button onclick="setLapPeriod('custom')" id="btn-custom" class="px-4 py-2 rounded-xl text-sm font-medium bg-gray-100 text-gray-600">Custom</button>
+        </div>
+        <div id="custom-date-range" class="hidden flex gap-2 items-center">
+          <input type="date" id="lap-date-from" class="px-3 py-2 rounded-xl border text-sm" style="border-color:#fde8c8" onchange="refreshLaporan()"/>
+          <span class="text-gray-400">–</span>
+          <input type="date" id="lap-date-to" class="px-3 py-2 rounded-xl border text-sm" style="border-color:#fde8c8" onchange="refreshLaporan()"/>
+        </div>
+        <div class="ml-auto flex gap-2">
+          <button onclick="exportCSV()" class="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold border-2" style="color:var(--dark);border-color:var(--dark)">📊 CSV</button>
+          <button onclick="exportLaporanPDF()" class="flex items-center gap-2 px-4 py-2 rounded-xl text-white text-sm font-semibold btn-orange">📄 PDF</button>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-5">
+        <div class="bg-white rounded-2xl p-5 shadow-sm" style="border:1px solid #fde8c8"><p class="text-xs text-gray-500 font-medium mb-1">Total Revenue</p><p id="lap-total-rev" class="text-2xl font-extrabold" style="color:var(--dark)">Rp 0</p></div>
+        <div class="bg-white rounded-2xl p-5 shadow-sm" style="border:1px solid #fde8c8"><p class="text-xs text-gray-500 font-medium mb-1">Total Transaksi</p><p id="lap-total-trx" class="text-2xl font-extrabold text-gray-800">0</p></div>
+        <div class="bg-white rounded-2xl p-5 shadow-sm" style="border:1px solid #fde8c8"><p class="text-xs text-gray-500 font-medium mb-1">Avg. Order Value</p><p id="lap-avg-order" class="text-2xl font-extrabold" style="color:var(--orange)">Rp 0</p></div>
+      </div>
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-5 mb-5">
+        <div class="lg:col-span-2 bg-white rounded-2xl p-5 shadow-sm" style="border:1px solid #fde8c8"><h4 class="font-bold text-gray-700 mb-4">Revenue per Hari</h4><div class="chart-container"><canvas id="chart-lap-daily"></canvas></div></div>
+        <div class="bg-white rounded-2xl p-5 shadow-sm" style="border:1px solid #fde8c8"><h4 class="font-bold text-gray-700 mb-4">Revenue per Kategori</h4><div style="height:220px;position:relative"><canvas id="chart-lap-pie"></canvas></div></div>
+      </div>
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-5">
+        <div class="bg-white rounded-2xl p-5 shadow-sm" style="border:1px solid #fde8c8"><h4 class="font-bold text-gray-700 mb-1">Revenue per Jam</h4><p class="text-xs text-gray-400 mb-4">Jam tersibuk dalam periode ini</p><div style="height:220px;position:relative"><canvas id="chart-lap-hourly"></canvas></div></div>
+        <div class="bg-white rounded-2xl p-5 shadow-sm" style="border:1px solid #fde8c8"><h4 class="font-bold text-gray-700 mb-4">Top 10 Menu Terlaris</h4><div style="height:220px;position:relative"><canvas id="chart-lap-top"></canvas></div></div>
+      </div>
+      <div class="bg-white rounded-2xl shadow-sm overflow-hidden" style="border:1px solid #fde8c8">
+        <div class="p-4 border-b" style="border-color:#fde8c8"><h4 class="font-bold text-gray-700">Riwayat Transaksi</h4></div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead><tr style="background:#fffaf3" class="text-left text-xs uppercase tracking-wide text-gray-500 font-semibold">
+              <th class="px-4 py-3 cursor-pointer" onclick="sortTrx('time')">Waktu ↕</th>
+              <th class="px-4 py-3">Produk</th>
+              <th class="px-4 py-3 cursor-pointer" onclick="sortTrx('total')">Total ↕</th>
+              <th class="px-4 py-3">Items</th>
+            </tr></thead>
+            <tbody id="lap-trx-table"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- SETTINGS -->
+    <div id="page-settings" class="page">
+      <div class="max-w-lg">
+        <h3 class="font-bold text-gray-700 mb-5">Pengaturan</h3>
+        <div class="bg-white rounded-2xl shadow-sm p-6 space-y-5" style="border:1px solid #fde8c8">
+          <div><label class="block text-sm font-semibold text-gray-700 mb-2">Nama Toko</label><input type="text" id="setting-store-name" placeholder="Mie Ayam Navilla" class="w-full px-4 py-3 rounded-xl border text-sm focus:outline-none" style="border-color:#fde8c8"/></div>
+          <div><label class="block text-sm font-semibold text-gray-700 mb-1">Nomor WhatsApp Pemilik</label><p class="text-xs text-gray-400 mb-2">Format: 628xxxxxxxxx</p><input type="text" id="setting-wa-number" placeholder="628123456789" class="w-full px-4 py-3 rounded-xl border text-sm focus:outline-none" style="border-color:#fde8c8"/></div>
+          <div class="flex items-center justify-between py-2">
+            <div><p class="text-sm font-semibold text-gray-700">Reminder Ringkasan (21:00)</p><p class="text-xs text-gray-400 mt-0.5">Notifikasi otomatis setiap malam</p></div>
+            <label class="relative inline-flex items-center cursor-pointer">
+              <input type="checkbox" id="setting-reminder" class="sr-only peer"/>
+              <div id="toggle-track" class="w-11 h-6 bg-gray-200 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border after:rounded-full after:h-5 after:w-5 after:transition-all"></div>
+            </label>
+          </div>
+          <button onclick="saveSettings()" class="w-full py-3 rounded-xl text-white font-bold text-sm btn-orange">💾 Simpan Pengaturan</button>
+        </div>
+        <div class="mt-4 bg-white rounded-2xl p-4 shadow-sm" style="border:1px solid #fde8c8">
+          <div class="flex items-center gap-3 mb-2">
+            <span class="text-lg">🔥</span>
+            <p class="font-semibold text-sm text-gray-700">Status Firebase</p>
+            <span id="fb-status-badge" class="text-xs px-2 py-1 rounded-full font-medium" style="background:#dcfce7;color:#166534">Terhubung</span>
+          </div>
+          <p class="text-xs text-gray-400">Collection: <span class="font-mono font-medium text-gray-600">navilla/config</span></p>
+          <button onclick="confirmResetData()" class="mt-3 text-xs font-medium px-3 py-1.5 rounded-lg border" style="color:#ef4444;border-color:#fecaca">🗑️ Reset Semua Data</button>
+        </div>
+      </div>
+    </div>
+
+  </main>
+</div>
+
+<!-- BOTTOM NAV -->
+<nav id="bottom-nav" class="fixed bottom-0 left-0 right-0 z-50 bg-white border-t px-2 py-2 justify-around" style="border-color:#fde8c8">
+  <button onclick="navigate('dashboard',null)" class="flex flex-col items-center gap-0.5 text-xs text-gray-500 py-1 px-3"><span class="text-lg">📊</span>Home</button>
+  <button onclick="navigate('kasir',null)" class="flex flex-col items-center gap-0.5 text-xs text-gray-500 py-1 px-3"><span class="text-lg">🛒</span>Kasir</button>
+  <button onclick="navigate('menu',null)" class="flex flex-col items-center gap-0.5 text-xs text-gray-500 py-1 px-3"><span class="text-lg">🍜</span>Menu</button>
+  <button onclick="navigate('stok',null)" class="flex flex-col items-center gap-0.5 text-xs text-gray-500 py-1 px-3"><span class="text-lg">📦</span>Stok</button>
+  <button onclick="navigate('laporan',null)" class="flex flex-col items-center gap-0.5 text-xs text-gray-500 py-1 px-3"><span class="text-lg">📈</span>Laporan</button>
+</nav>
+
+<!-- MODALS -->
+<div id="wa-modal" class="modal-backdrop">
+  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md mx-4 p-6">
+    <div class="flex items-center justify-between mb-4"><h3 class="font-bold text-gray-800">📱 Ringkasan WhatsApp</h3><button onclick="closeModal('wa-modal')" class="text-gray-400 text-xl">✕</button></div>
+    <div id="wa-message-preview" class="rounded-xl p-4 text-sm text-gray-700 whitespace-pre-wrap font-mono mb-4 max-h-64 overflow-y-auto" style="background:#f0fdf4"></div>
+    <div class="flex gap-3">
+      <button onclick="sendWA()" class="flex-1 py-3 rounded-xl text-white font-bold text-sm" style="background:#25D366">📲 Buka WhatsApp</button>
+      <button onclick="copyWA()" class="flex-1 py-3 rounded-xl font-bold text-sm border-2" style="color:var(--dark);border-color:var(--dark)">📋 Copy</button>
+    </div>
+  </div>
+</div>
+
+<div id="product-modal" class="modal-backdrop">
+  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md mx-4 p-6 max-h-[92vh] overflow-y-auto">
+    <div class="flex items-center justify-between mb-4"><h3 id="product-modal-title" class="font-bold text-gray-800">Tambah Produk</h3><button onclick="closeModal('product-modal')" class="text-gray-400 text-xl">✕</button></div>
+    <form id="product-form" class="space-y-4" onsubmit="saveProduct(event)">
+      <input type="hidden" id="pf-id"/>
+      <div><label class="block text-xs font-semibold text-gray-600 mb-1">Nama Produk *</label><input type="text" id="pf-name" required class="w-full px-3 py-2 rounded-xl border text-sm focus:outline-none" style="border-color:#fde8c8"/></div>
+      <div><label class="block text-xs font-semibold text-gray-600 mb-1">Kategori</label><input type="text" id="pf-category" list="category-list" placeholder="cth: Mie Ayam, Minuman, Tambahan" class="w-full px-3 py-2 rounded-xl border text-sm focus:outline-none" style="border-color:#fde8c8"/><datalist id="category-list"></datalist></div>
+      <div><label class="block text-xs font-semibold text-gray-600 mb-1">Varian / Ukuran</label><input type="text" id="pf-size" list="size-list" placeholder="cth: Biasa, Spesial, Kecil, Besar" class="w-full px-3 py-2 rounded-xl border text-sm focus:outline-none" style="border-color:#fde8c8"/><datalist id="size-list"><option>Biasa</option><option>Spesial</option><option>Kecil</option><option>Besar</option><option>Regular</option></datalist></div>
+      <div><label class="block text-xs font-semibold text-gray-600 mb-1">Harga (Rp) *</label><input type="number" id="pf-price" required min="0" class="w-full px-3 py-2 rounded-xl border text-sm" style="border-color:#fde8c8"/></div>
+      <div class="flex gap-5">
+        <label class="flex items-center gap-2 text-sm text-gray-600 cursor-pointer"><input type="checkbox" id="pf-recommended" class="rounded"/> Recommended ⭐</label>
+        <label class="flex items-center gap-2 text-sm text-gray-600 cursor-pointer"><input type="checkbox" id="pf-seasonal" class="rounded"/> Seasonal 🍃</label>
+      </div>
+      <label class="flex items-center gap-2 text-sm text-gray-600 cursor-pointer"><input type="checkbox" id="pf-active" class="rounded" checked/> Aktif (tampil di Kasir)</label>
+      <div class="border-t pt-4" style="border-color:#fde8c8">
+        <label class="block text-xs font-semibold text-gray-600 mb-1">🧪 Resep Bahan Baku <span class="font-normal text-gray-400">(opsional)</span></label>
+        <p class="text-xs text-gray-400 mb-3">Stok otomatis berkurang tiap kali produk terjual</p>
+        <div id="recipe-list" class="space-y-2 mb-2"></div>
+        <button type="button" onclick="addRecipeRow()" class="text-xs px-3 py-2 rounded-lg w-full text-center" style="border:1px dashed #fde8c8;color:var(--orange)">+ Tambah Bahan</button>
+      </div>
+      <div class="flex gap-3 pt-2">
+        <button type="button" onclick="closeModal('product-modal')" class="flex-1 py-3 rounded-xl text-sm font-semibold border-2 text-gray-600" style="border-color:#e5e7eb">Batal</button>
+        <button type="submit" class="flex-1 py-3 rounded-xl text-white text-sm font-semibold btn-orange">Simpan</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="stok-modal" class="modal-backdrop">
+  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm mx-4 p-6">
+    <div class="flex items-center justify-between mb-4"><h3 id="stok-modal-title" class="font-bold text-gray-800">Tambah Bahan Baku</h3><button onclick="closeModal('stok-modal')" class="text-gray-400 text-xl">✕</button></div>
+    <form id="stok-form" class="space-y-4" onsubmit="saveStokItem(event)">
+      <input type="hidden" id="sf-id"/>
+      <div><label class="block text-xs font-semibold text-gray-600 mb-1">Nama Bahan *</label><input type="text" id="sf-name" required placeholder="cth: Mie, Ayam, Kecap" class="w-full px-3 py-2 rounded-xl border text-sm focus:outline-none" style="border-color:#fde8c8"/></div>
+      <div><label class="block text-xs font-semibold text-gray-600 mb-1">Satuan *</label><input type="text" id="sf-unit" required list="unit-list" placeholder="cth: Kg, porsi, pcs" class="w-full px-3 py-2 rounded-xl border text-sm focus:outline-none" style="border-color:#fde8c8"/><datalist id="unit-list"><option>Kg</option><option>gram</option><option>Liter</option><option>mL</option><option>porsi</option><option>pcs</option><option>ikat</option><option>bungkus</option></datalist></div>
+      <div><label class="block text-xs font-semibold text-gray-600 mb-1">Stok Awal</label><input type="number" id="sf-qty" min="0" step="any" placeholder="0" class="w-full px-3 py-2 rounded-xl border text-sm" style="border-color:#fde8c8"/></div>
+      <div><label class="block text-xs font-semibold text-gray-600 mb-1">Stok Minimum</label><input type="number" id="sf-threshold" min="0" step="any" placeholder="0" class="w-full px-3 py-2 rounded-xl border text-sm" style="border-color:#fde8c8"/></div>
+      <div class="flex gap-3 pt-2">
+        <button type="button" onclick="closeModal('stok-modal')" class="flex-1 py-3 rounded-xl text-sm font-semibold border-2 text-gray-600" style="border-color:#e5e7eb">Batal</button>
+        <button type="submit" class="flex-1 py-3 rounded-xl text-white text-sm font-semibold btn-orange">Simpan</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="restock-modal" class="modal-backdrop">
+  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md mx-4 p-6">
+    <div class="flex items-center justify-between mb-4"><h3 class="font-bold text-gray-800">📥 Terima Stok</h3><button onclick="closeModal('restock-modal')" class="text-gray-400 text-xl">✕</button></div>
+    <div id="restock-form-body" class="space-y-3 max-h-[55vh] overflow-y-auto"></div>
+    <div class="flex gap-3 mt-5">
+      <button onclick="closeModal('restock-modal')" class="flex-1 py-3 rounded-xl text-sm font-semibold border-2 text-gray-600" style="border-color:#e5e7eb">Batal</button>
+      <button onclick="saveRestock()" class="flex-1 py-3 rounded-xl text-white text-sm font-semibold btn-orange">✅ Simpan</button>
+    </div>
+  </div>
+</div>
+
+<div id="trx-success-modal" class="modal-backdrop">
+  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm mx-4 p-7 text-center">
+    <div class="text-6xl mb-3">✅</div>
+    <h3 class="font-bold text-gray-800 text-lg mb-1">Transaksi Berhasil!</h3>
+    <p id="trx-success-amount" class="text-3xl font-extrabold mb-5" style="color:var(--dark)"></p>
+    <div class="flex gap-3">
+      <button onclick="closeModal('trx-success-modal')" class="flex-1 py-3 rounded-xl text-sm font-semibold border-2 text-gray-600" style="border-color:#e5e7eb">Tutup</button>
+      <button onclick="sendTrxWA()" class="flex-1 py-3 rounded-xl text-white text-sm font-bold" style="background:#25D366">📲 Kirim Struk WA</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast">
+  <div class="bg-white rounded-xl shadow-2xl px-4 py-3 flex items-center gap-3" style="min-width:240px;border:1px solid #fde8c8">
+    <span id="toast-icon" class="text-xl">✅</span>
+    <p id="toast-msg" class="text-sm font-medium text-gray-700"></p>
+  </div>
+</div>
+
+<script>
+const firebaseConfig = {
+  apiKey: "AIzaSyDDWXBjThpApW28X3N8W6oCf0-SRrawQeQ",
+  authDomain: "galgahh-e8726.firebaseapp.com",
+  projectId: "galgahh-e8726",
+  storageBucket: "galgahh-e8726.firebasestorage.app",
+  messagingSenderId: "943565273691",
+  appId: "1:943565273691:web:2658eca8929d83483a9d7e"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.firestore();
+const CONFIG_REF = db.collection('navilla').doc('config');
+const TRX_COLL   = db.collection('transactions-navilla');
+
+let DB = { transactions:[], products:[], stock:[], settings:{storeName:'Mie Ayam Navilla',waNumber:'',reminder:false} };
+let cart=[], activeCategory='Semua', lapPeriod='week', trxSortField='time', trxSortDir='desc';
+let lastTrx=null, charts={}, lapChartBar=null, lapChartPie=null, lapChartTop=null, lapChartHourly=null;
+let currentRecipe=[], currentPage='dashboard';
+
+const INIT_PRODUCTS = [
+  {id:'nv1',name:'Mie Ayam Biasa',category:'Mie Ayam',size:'Biasa',price:13000,recommended:false,seasonal:false,active:true,recipe:[]},
+  {id:'nv2',name:'Mie Ayam Bakso',category:'Mie Ayam',size:'Biasa',price:15000,recommended:true,seasonal:false,active:true,recipe:[]},
+  {id:'nv3',name:'Mie Ayam Pangsit',category:'Mie Ayam',size:'Biasa',price:15000,recommended:false,seasonal:false,active:true,recipe:[]},
+  {id:'nv4',name:'Mie Ayam Spesial',category:'Mie Ayam',size:'Spesial',price:18000,recommended:true,seasonal:false,active:true,recipe:[]},
+  {id:'nv5',name:'Mie Ayam Jamur',category:'Mie Ayam',size:'Biasa',price:16000,recommended:false,seasonal:false,active:true,recipe:[]},
+  {id:'nv6',name:'Bakso',category:'Tambahan',size:'Biasa',price:12000,recommended:false,seasonal:false,active:true,recipe:[]},
+  {id:'nv7',name:'Pangsit Goreng',category:'Tambahan',size:'Biasa',price:5000,recommended:false,seasonal:false,active:true,recipe:[]},
+  {id:'nv8',name:'Es Teh',category:'Minuman',size:'Regular',price:4000,recommended:false,seasonal:false,active:true,recipe:[]},
+  {id:'nv9',name:'Teh Hangat',category:'Minuman',size:'Regular',price:3000,recommended:false,seasonal:false,active:true,recipe:[]},
+  {id:'nv10',name:'Air Mineral',category:'Minuman',size:'Regular',price:3000,recommended:false,seasonal:false,active:true,recipe:[]},
+];
+const INIT_STOCK = [];
+
+function setSyncStatus(s){const d=document.getElementById('sync-dot'),t=document.getElementById('sync-status');if(!d)return;d.className='';if(s==='syncing'){d.classList.add('syncing');if(t)t.textContent='Menyinkron…';}else if(s==='error'){d.classList.add('error');if(t)t.textContent='Error';}else{if(t)t.textContent='Tersinkron '+(new Date().toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit'}));}}
+async function loadDB(){
+  setLoading(true,'Menghubungkan ke Firebase…');
+  try{
+    const snap=await CONFIG_REF.get();
+    if(!snap.exists){
+      DB.products=JSON.parse(JSON.stringify(INIT_PRODUCTS));DB.stock=[];DB.settings={storeName:'Mie Ayam Navilla',waNumber:'',reminder:false};DB.transactions=[];
+      await CONFIG_REF.set({products:DB.products,stock:DB.stock,settings:DB.settings});
+    }else{
+      const d=snap.data();DB.products=d.products||JSON.parse(JSON.stringify(INIT_PRODUCTS));DB.stock=d.stock||[];DB.settings=d.settings||{storeName:'Mie Ayam Navilla',waNumber:'',reminder:false};
+      setLoading(true,'Memuat transaksi…');
+      const ts=await TRX_COLL.orderBy('timestamp','desc').get();DB.transactions=ts.docs.map(d=>d.data());
+    }
+    setSyncStatus('ok');updateFBBadge(true);
+  }catch(e){console.error(e);setSyncStatus('error');updateFBBadge(false);showToast('Gagal memuat data Firebase','❌');DB.products=JSON.parse(JSON.stringify(INIT_PRODUCTS));DB.stock=[];DB.settings={storeName:'Mie Ayam Navilla',waNumber:'',reminder:false};DB.transactions=[];}
+  setLoading(false);
+}
+async function saveConfig(){setSyncStatus('syncing');try{await CONFIG_REF.set({products:DB.products,stock:DB.stock,settings:DB.settings});setSyncStatus('ok');}catch(e){console.error(e);setSyncStatus('error');showToast('Gagal menyimpan','❌');}}
+async function addTransactionToDB(t){setSyncStatus('syncing');try{await TRX_COLL.doc(t.id).set(t);setSyncStatus('ok');}catch(e){console.error(e);setSyncStatus('error');}}
+async function confirmResetData(){if(!confirm('⚠️ Hapus SEMUA data Navilla?'))return;if(!confirm('Yakin? Semua data akan hilang.'))return;setLoading(true,'Menghapus…');try{const s=await TRX_COLL.get();for(let i=0;i<s.docs.length;i+=450){const b=db.batch();s.docs.slice(i,i+450).forEach(d=>b.delete(d.ref));await b.commit();}await CONFIG_REF.delete();setLoading(false);showToast('Data dihapus. Reload…','🗑️');setTimeout(()=>location.reload(),2000);}catch(e){setLoading(false);showToast('Gagal','❌');}}
+function updateFBBadge(ok){const b=document.getElementById('fb-status-badge');if(!b)return;b.textContent=ok?'Terhubung':'Offline';b.style.background=ok?'#dcfce7':'#fee2e2';b.style.color=ok?'#166534':'#dc2626';}
+
+function formatRp(n){return 'Rp '+Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g,'.');}
+function todayStr(){return new Date().toISOString().split('T')[0];}
+function showToast(msg,icon='✅'){document.getElementById('toast-msg').textContent=msg;document.getElementById('toast-icon').textContent=icon;const t=document.getElementById('toast');t.classList.add('show');setTimeout(()=>t.classList.remove('show'),3200);}
+function openModal(id){document.getElementById(id).classList.add('open');}
+function closeModal(id){document.getElementById(id).classList.remove('open');}
+function setLoading(show,text='Memuat…'){const ol=document.getElementById('loading-overlay'),lt=document.getElementById('loading-text');if(ol)ol.classList.toggle('hidden',!show);if(lt&&text)lt.textContent=text;}
+
+function navigate(page,el){
+  currentPage=page;
+  document.querySelectorAll('.nav-item').forEach(n=>{n.classList.remove('active','text-white');n.style.color='';n.style.background='';n.classList.add('text-gray-600');});
+  const tgt=el||document.querySelector(`.nav-item[onclick*="'${page}'"]`);
+  if(tgt){tgt.classList.add('active','text-white');tgt.classList.remove('text-gray-600');}
+  document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
+  const pe=document.getElementById('page-'+page);if(pe)pe.classList.add('active');
+  const titles={dashboard:'Dashboard',kasir:'Kasir',menu:'Menu & Produk',stok:'Stok & Bahan Baku',laporan:'Laporan & Analitik',settings:'Pengaturan'};
+  document.getElementById('page-title').textContent=titles[page]||page;
+  document.getElementById('page-sub').textContent=new Date().toLocaleDateString('id-ID',{day:'2-digit',month:'long',year:'numeric'});
+  closeMobileSidebar();
+  if(page==='dashboard')refreshDashboard();else if(page==='kasir')renderKasir();else if(page==='menu')renderMenuTable();else if(page==='stok')renderStok();else if(page==='laporan')refreshLaporan();else if(page==='settings')loadSettings();
+  return false;
+}
+function toggleMobileSidebar(){document.getElementById('sidebar').classList.toggle('mobile-open');document.getElementById('sidebar-overlay').classList.toggle('hidden');}
+function closeMobileSidebar(){document.getElementById('sidebar').classList.remove('mobile-open');document.getElementById('sidebar-overlay').classList.add('hidden');}
+
+function refreshDashboard(){
+  const h=new Date().getHours();
+  document.getElementById('greeting-text').textContent=(h<11?'Selamat Pagi ☀️':h<15?'Selamat Siang 🌤️':h<18?'Selamat Sore 🌇':'Selamat Malam 🌙')+', Tim Navilla!';
+  document.getElementById('greeting-date').textContent=new Date().toLocaleDateString('id-ID',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
+  const today=todayStr(),tt=DB.transactions.filter(t=>t.date===today);
+  const rev=tt.reduce((s,t)=>s+t.total,0),avg=tt.length?rev/tt.length:0;
+  document.getElementById('stat-revenue').textContent=formatRp(rev);document.getElementById('stat-trx').textContent=tt.length;document.getElementById('stat-avg').textContent=formatRp(avg);
+  const pc={};tt.forEach(t=>t.items.forEach(i=>{pc[i.name]=(pc[i.name]||0)+i.qty;}));const best=Object.entries(pc).sort((a,b)=>b[1]-a[1])[0];
+  document.getElementById('stat-bestseller').textContent=best?best[0]:'—';
+  const lbs=[],dt=[];for(let i=6;i>=0;i--){const d=new Date();d.setDate(d.getDate()-i);const ds=d.toISOString().split('T')[0];lbs.push(d.toLocaleDateString('id-ID',{weekday:'short',day:'numeric'}));dt.push(DB.transactions.filter(t=>t.date===ds).reduce((s,t)=>s+t.total,0));}
+  if(charts['chart-revenue-7d'])charts['chart-revenue-7d'].destroy();
+  const ctx=document.getElementById('chart-revenue-7d');
+  if(ctx)charts['chart-revenue-7d']=new Chart(ctx,{type:'bar',data:{labels:lbs,datasets:[{label:'Revenue',data:dt,backgroundColor:'#F5A623',borderColor:'#7C3A00',borderWidth:2,borderRadius:8,borderSkipped:false}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>formatRp(c.raw)}}},scales:{y:{ticks:{callback:v=>formatRp(v),font:{size:10}},grid:{color:'#fde8c8'}},x:{grid:{display:false},ticks:{font:{size:10}}}}}});
+  const rec=[...DB.transactions].sort((a,b)=>b.timestamp.localeCompare(a.timestamp)).slice(0,5);
+  const rc=document.getElementById('recent-transactions');
+  if(!rec.length){rc.innerHTML='<p class="text-center text-gray-400 text-sm py-6">Belum ada transaksi</p>';}
+  else rc.innerHTML=rec.map(t=>`<div class="flex items-center justify-between py-2.5 border-b last:border-0" style="border-color:#fef3e2"><div class="flex-1 min-w-0 pr-2"><p class="text-xs font-semibold text-gray-700 truncate">${t.items.map(i=>i.name).join(', ')}</p><p class="text-xs text-gray-400 mt-0.5">${t.date} · ${t.time}</p></div><span class="text-xs font-bold flex-shrink-0" style="color:var(--dark)">${formatRp(t.total)}</span></div>`).join('');
+  const low=DB.stock.filter(s=>s.qty<=s.threshold);
+  if(low.length){document.getElementById('stock-alert-banner').classList.remove('hidden');document.getElementById('stock-alert-text').textContent=low.map(s=>`${s.name}: ${s.qty} ${s.unit}`).join(' · ');}
+  else document.getElementById('stock-alert-banner').classList.add('hidden');
+}
+
+function isMobile(){return window.innerWidth<768;}
+function applyKasirLayout(){
+  const m=isMobile(),layout=document.getElementById('kasir-layout'),dc=document.getElementById('kasir-desktop-cart'),fab=document.getElementById('kasir-mobile-fab'),bs=document.getElementById('kasir-bottom-sheet'),grid=document.getElementById('product-grid');
+  if(layout)layout.style.flexDirection=m?'column':'row';if(dc)dc.style.display=m?'none':'block';if(fab)fab.style.display=m?'block':'none';if(bs)bs.style.display=m?'flex':'none';if(grid)grid.style.gridTemplateColumns=m?'repeat(2,1fr)':'repeat(3,1fr)';
+}
+function renderKasir(){
+  const prods=DB.products.filter(p=>p.active);const cats=['Semua',...new Set(prods.map(p=>p.category))];
+  document.getElementById('category-tabs').innerHTML=cats.map(c=>`<button onclick="setCategory('${c.replace(/'/g,"\\'")}')\" class="flex-shrink-0 px-4 py-2 rounded-xl text-sm font-medium transition-all" style="${c===activeCategory?'background:var(--dark);color:white':'background:white;color:#6b7280;border:1px solid #fde8c8'}">${c}</button>`).join('');
+  applyKasirLayout();renderProductGrid();renderCart();
+}
+function setCategory(cat){activeCategory=cat;renderKasir();}
+
+function getCategoryIcon(cat){
+  const m={'Mie Ayam':'🍜','Tambahan':'🥟','Minuman':'🥤','Snack':'🍢','Bakso':'🍡','Dessert':'🍮'};return m[cat]||'🍜';
+}
+function renderProductGrid(){
+  const prods=DB.products.filter(p=>p.active&&(activeCategory==='Semua'||p.category===activeCategory));
+  const grid=document.getElementById('product-grid');
+  if(!prods.length){grid.innerHTML='<div class="col-span-3 text-center py-12 text-gray-400"><p class="text-4xl mb-2">🍜</p><p>Tidak ada produk</p></div>';return;}
+  grid.innerHTML=prods.map(p=>{
+    const icon=getCategoryIcon(p.category);
+    const sizeLabel=p.size&&p.size!=='Biasa'&&p.size!=='Regular'?`<span class="text-xs font-medium px-2 py-0.5 rounded-full" style="background:#fef3e2;color:var(--orange)">${p.size}</span>`:'';
+    const badges=`${p.recommended?'<span class="badge-rec">⭐ Best</span>':''}${p.seasonal?'<span class="badge-sea">🍃</span>':''}`;
+    return `<div class="product-card bg-white shadow-sm" style="border:1px solid #fde8c8" onclick="addToCart('${p.id}')">
+      <div class="p-4">
+        <div class="card-icon" style="background:#fef3e2">${icon}</div>
+        ${badges?`<div class="flex gap-1 mb-2 flex-wrap">${badges}</div>`:''}
+        <p class="font-bold text-gray-800 text-sm leading-snug mb-1">${p.name}</p>
+        <div class="flex items-center justify-between mt-2">
+          <p class="font-extrabold text-base" style="color:var(--dark)">${formatRp(p.price)}</p>
+          ${sizeLabel}
+        </div>
+      </div>
+      <div class="add-btn mx-4 mb-4 py-2.5 rounded-xl text-center text-sm font-bold text-white btn-orange">+ Tambah</div>
+    </div>`;
+  }).join('');
+}
+function addToCart(pid){const prod=DB.products.find(p=>p.id===pid);if(!prod)return;const ex=cart.find(c=>c.productId===pid);if(ex)ex.qty++;else cart.push({productId:pid,name:prod.name+(prod.size&&prod.size!=='Biasa'?' ('+prod.size+')':''),price:prod.price,qty:1});renderCart();showToast(prod.name+' ditambahkan!','🍜');}
+function renderCart(){
+  const container=document.getElementById('cart-items'),empty=document.getElementById('cart-empty');
+  if(container){Array.from(container.querySelectorAll('.cart-item')).forEach(e=>e.remove());
+    if(!cart.length){if(empty)empty.style.display='';const ct=document.getElementById('cart-total');if(ct)ct.textContent='Rp 0';}
+    else{if(empty)empty.style.display='none';const total=cart.reduce((s,i)=>s+i.price*i.qty,0);
+      cart.forEach(item=>{const d=document.createElement('div');d.className='cart-item border-b pb-3 mb-3 last:border-0 last:mb-0 last:pb-0';d.style.borderColor='#fde8c8';
+        d.innerHTML=`<div class="flex items-start justify-between gap-1"><p class="text-xs font-semibold text-gray-700 flex-1 leading-tight">${item.name}</p><button onclick="removeFromCart('${item.productId}')" class="text-xs flex-shrink-0 ml-1" style="color:#fca5a5">✕</button></div><div class="flex items-center justify-between mt-2"><div class="flex items-center gap-2"><button onclick="changeQty('${item.productId}',-1)" class="w-6 h-6 rounded-full flex items-center justify-center text-sm font-bold border" style="border-color:#e5e7eb">−</button><span class="text-sm font-bold w-5 text-center">${item.qty}</span><button onclick="changeQty('${item.productId}',1)" class="w-6 h-6 rounded-full flex items-center justify-center text-sm font-bold border" style="border-color:#e5e7eb">+</button></div><span class="text-xs font-bold" style="color:var(--dark)">${formatRp(item.price*item.qty)}</span></div>`;
+        container.insertBefore(d,empty);});
+      const ct=document.getElementById('cart-total');if(ct)ct.textContent=formatRp(total);}}
+  const ti=cart.reduce((s,i)=>s+i.qty,0),tp=cart.reduce((s,i)=>s+i.price*i.qty,0);
+  const cnt=document.getElementById('mobile-cart-count'),fab=document.getElementById('mobile-cart-total-fab');
+  if(cnt)cnt.textContent=ti;if(fab)fab.textContent=formatRp(tp);
+  const sheet=document.getElementById('kasir-bottom-sheet');if(sheet&&sheet.classList.contains('open'))renderMobileCart();
+}
+function changeQty(pid,d){const i=cart.find(c=>c.productId===pid);if(!i)return;i.qty+=d;if(i.qty<=0)removeFromCart(pid);else renderCart();}
+function removeFromCart(pid){cart=cart.filter(c=>c.productId!==pid);renderCart();}
+function resetCart(){cart=[];renderCart();showToast('Keranjang dikosongkan','🗑️');}
+function openMobileCart(){const s=document.getElementById('kasir-bottom-sheet');if(!s)return;s.classList.add('open');renderMobileCart();document.body.style.overflow='hidden';}
+function closeMobileCart(){const s=document.getElementById('kasir-bottom-sheet');if(s)s.classList.remove('open');document.body.style.overflow='';}
+function handleSheetBackdropClick(e){if(e.target.id==='kasir-sheet-backdrop')closeMobileCart();}
+function renderMobileCart(){
+  const c=document.getElementById('kasir-sheet-items');if(!c)return;c.innerHTML='';
+  if(!cart.length){c.innerHTML='<div class="text-center py-10 text-gray-400"><p class="text-4xl mb-2">🍜</p><p class="text-sm">Keranjang kosong</p></div>';return;}
+  cart.forEach(item=>{const d=document.createElement('div');d.className='border-b py-3 last:border-0';d.style.borderColor='#fde8c8';
+    d.innerHTML=`<div class="flex items-center justify-between gap-2"><p class="text-sm font-semibold text-gray-700 flex-1">${item.name}</p><button onclick="removeFromCart('${item.productId}');renderMobileCart()" class="text-red-300 text-sm">✕</button></div><div class="flex items-center justify-between mt-2"><div class="flex items-center gap-3"><button onclick="changeQty('${item.productId}',-1);renderMobileCart()" class="w-8 h-8 rounded-full border flex items-center justify-center text-base font-bold" style="border-color:#fde8c8">−</button><span class="text-base font-bold w-6 text-center">${item.qty}</span><button onclick="changeQty('${item.productId}',1);renderMobileCart()" class="w-8 h-8 rounded-full border flex items-center justify-center text-base font-bold" style="border-color:#fde8c8">+</button></div><span class="font-bold text-sm" style="color:var(--dark)">${formatRp(item.price*item.qty)}</span></div>`;
+    c.appendChild(d);});
+  const mt=document.getElementById('cart-total-mobile');if(mt)mt.textContent=formatRp(cart.reduce((s,i)=>s+i.price*i.qty,0));
+}
+async function processTransaction(){
+  if(!cart.length){showToast('Keranjang kosong!','⚠️');return;}
+  const total=cart.reduce((s,i)=>s+i.price*i.qty,0),now=new Date();
+  lastTrx={id:'trx-'+Date.now(),date:now.toISOString().split('T')[0],time:now.toTimeString().slice(0,5),items:cart.map(i=>({...i})),total,timestamp:now.toISOString()};
+  DB.transactions.unshift(lastTrx);
+  let sc=false;
+  cart.forEach(ci=>{const p=DB.products.find(p=>p.id===ci.productId);if(p&&p.recipe&&p.recipe.length){p.recipe.forEach(ing=>{const s=DB.stock.find(s=>s.id===ing.stockId);if(s&&ing.qty>0){s.qty=Math.max(0,Math.round((s.qty-ing.qty*ci.qty)*1000)/1000);sc=true;}});}});
+  cart=[];renderCart();closeMobileCart();
+  document.getElementById('trx-success-amount').textContent=formatRp(total);
+  openModal('trx-success-modal');
+  await addTransactionToDB(lastTrx);if(sc)await saveConfig();
+}
+function sendTrxWA(){closeModal('trx-success-modal');if(!lastTrx)return;window.open('https://wa.me/'+DB.settings.waNumber+'?text='+encodeURIComponent(buildStruk(lastTrx)),'_blank');}
+function buildStruk(t){return['🍜 *MIE AYAM NAVILLA — Struk Digital*','📅 '+t.date+' · '+t.time,'━━━━━━━━━━━━━━━━',...t.items.map(i=>'• '+i.name+' x'+i.qty+' = '+formatRp(i.price*i.qty)),'━━━━━━━━━━━━━━━━','💰 *TOTAL: '+formatRp(t.total)+'*','','Terima kasih sudah mampir ke Mie Ayam Navilla! 🍜'].join('\n');}
+
+function renderMenuTable(){
+  const q=(document.getElementById('menu-search')||{value:''}).value.toLowerCase();
+  const prods=DB.products.filter(p=>!q||p.name.toLowerCase().includes(q)||p.category.toLowerCase().includes(q));
+  const tb=document.getElementById('menu-table-body');
+  if(!prods.length){tb.innerHTML='<tr><td colspan="7" class="text-center py-8 text-gray-400 text-sm">Tidak ada produk</td></tr>';return;}
+  tb.innerHTML=prods.map(p=>{
+    const rc=p.recipe&&p.recipe.length?`<span class="text-xs font-medium px-2 py-1 rounded-full" style="background:#dcfce7;color:#166534">🧪 ${p.recipe.length} bahan</span>`:'<span class="text-xs text-gray-400">—</span>';
+    return `<tr class="border-t hover:bg-gray-50" style="border-color:#fafafa"><td class="px-4 py-3"><div class="flex items-center gap-2 flex-wrap"><span class="font-medium text-gray-800 text-sm">${p.name}</span>${p.recommended?'<span class="badge-rec">⭐</span>':''}${p.seasonal?'<span class="badge-sea">🍃</span>':''}</div></td><td class="px-4 py-3 text-gray-500 text-sm">${p.category||'—'}</td><td class="px-4 py-3"><span class="px-2 py-1 rounded-lg text-xs font-medium" style="background:#fef3e2;color:var(--orange)">${p.size||'—'}</span></td><td class="px-4 py-3 font-semibold text-gray-700 text-sm">${formatRp(p.price)}</td><td class="px-4 py-3">${rc}</td><td class="px-4 py-3"><button onclick="toggleActive('${p.id}')" class="px-3 py-1 rounded-full text-xs font-semibold" style="${p.active?'background:#dcfce7;color:#166534':'background:#f3f4f6;color:#6b7280'}">${p.active?'Aktif':'Nonaktif'}</button></td><td class="px-4 py-3"><div class="flex gap-2"><button onclick="openProductModal('${p.id}')" class="px-3 py-1 rounded-lg text-xs font-medium" style="background:#dbeafe;color:#1d4ed8">Edit</button><button onclick="deleteProduct('${p.id}')" class="px-3 py-1 rounded-lg text-xs font-medium" style="background:#fee2e2;color:#dc2626">Hapus</button></div></td></tr>`;
+  }).join('');
+}
+async function toggleActive(id){const p=DB.products.find(p=>p.id===id);if(p){p.active=!p.active;renderMenuTable();await saveConfig();showToast(p.active?'Diaktifkan':'Dinonaktifkan','🔄');}}
+async function deleteProduct(id){const p=DB.products.find(p=>p.id===id);if(!p||!confirm(`Hapus "${p.name}"?`))return;DB.products=DB.products.filter(p=>p.id!==id);renderMenuTable();await saveConfig();showToast('Produk dihapus','🗑️');}
+function openProductModal(id){
+  document.getElementById('product-modal-title').textContent=id?'Edit Produk':'Tambah Produk';
+  const cats=[...new Set(DB.products.map(p=>p.category).filter(Boolean))];
+  const dl=document.getElementById('category-list');if(dl)dl.innerHTML=cats.map(c=>`<option>${c}</option>`).join('');
+  if(id){const p=DB.products.find(p=>p.id===id);if(!p)return;document.getElementById('pf-id').value=p.id;document.getElementById('pf-name').value=p.name;document.getElementById('pf-category').value=p.category;document.getElementById('pf-size').value=p.size;document.getElementById('pf-price').value=p.price;document.getElementById('pf-recommended').checked=p.recommended;document.getElementById('pf-seasonal').checked=p.seasonal;document.getElementById('pf-active').checked=p.active;currentRecipe=JSON.parse(JSON.stringify(p.recipe||[]));}
+  else{document.getElementById('pf-id').value='';document.getElementById('product-form').reset();document.getElementById('pf-active').checked=true;currentRecipe=[];}
+  renderRecipeList();openModal('product-modal');
+}
+function renderRecipeList(){
+  const c=document.getElementById('recipe-list');if(!c)return;
+  if(!DB.stock.length){c.innerHTML='<p class="text-xs text-gray-400 italic">Tambahkan bahan baku di Stok dulu</p>';return;}
+  if(!currentRecipe.length){c.innerHTML='<p class="text-xs text-gray-400 italic py-1">Belum ada bahan — klik "+ Tambah Bahan"</p>';return;}
+  c.innerHTML=currentRecipe.map((r,i)=>{if(!DB.stock.find(s=>s.id===r.stockId))r.stockId=DB.stock[0].id;const si=DB.stock.find(s=>s.id===r.stockId),unit=si?si.unit:'';
+    return `<div class="flex items-center gap-2"><select onchange="currentRecipe[${i}].stockId=this.value;renderRecipeList()" class="flex-1 px-2 py-1.5 rounded-lg border text-xs" style="border-color:#fde8c8">${DB.stock.map(s=>`<option value="${s.id}" ${s.id===r.stockId?'selected':''}>${s.name} (${s.unit})</option>`).join('')}</select><input type="number" value="${r.qty||''}" min="0.001" step="any" oninput="currentRecipe[${i}].qty=parseFloat(this.value)||0" class="w-20 px-2 py-1.5 rounded-lg border text-xs text-right" style="border-color:#fde8c8" placeholder="0"/><span class="text-xs text-gray-400 w-8 flex-shrink-0">${unit}</span><button type="button" onclick="currentRecipe.splice(${i},1);renderRecipeList()" class="text-red-400 text-sm font-bold flex-shrink-0">✕</button></div>`;
+  }).join('');
+}
+function addRecipeRow(){if(!DB.stock.length){showToast('Tambah bahan baku di Stok dulu','⚠️');return;}currentRecipe.push({stockId:DB.stock[0].id,qty:0});renderRecipeList();}
+async function saveProduct(e){
+  e.preventDefault();const id=document.getElementById('pf-id').value;
+  const data={id:id||'p-'+Date.now(),name:document.getElementById('pf-name').value.trim(),category:document.getElementById('pf-category').value.trim(),size:document.getElementById('pf-size').value.trim(),price:parseInt(document.getElementById('pf-price').value)||0,recommended:document.getElementById('pf-recommended').checked,seasonal:document.getElementById('pf-seasonal').checked,active:document.getElementById('pf-active').checked,recipe:currentRecipe.filter(r=>r.stockId&&r.qty>0)};
+  if(id){const i=DB.products.findIndex(p=>p.id===id);if(i>-1)DB.products[i]=data;}else DB.products.push(data);
+  closeModal('product-modal');renderMenuTable();await saveConfig();showToast(id?'Diperbarui':'Ditambahkan','✅');
+}
+
+function renderStok(){
+  const grid=document.getElementById('stok-grid');
+  if(!DB.stock.length){grid.innerHTML='<div class="col-span-3 text-center py-16 text-gray-400"><p class="text-5xl mb-3">📦</p><p class="text-sm mb-4">Belum ada bahan baku</p><button onclick="openStokModal(null)" class="px-5 py-2 rounded-xl text-white text-sm font-semibold btn-orange">+ Tambah Bahan Baku</button></div>';return;}
+  grid.innerHTML=DB.stock.map(s=>{
+    const r=s.qty/(s.threshold||1),st=s.qty<=s.threshold?'red':r<=2?'yellow':'green';
+    const stc={red:'#dc2626',yellow:'#ca8a04',green:'#16a34a'},stb={red:'#fee2e2',yellow:'#fef9c3',green:'#dcfce7'},stl={red:'Kritis 🔴',yellow:'Hampir Habis 🟡',green:'Aman 🟢'};
+    return `<div class="bg-white rounded-2xl p-5 shadow-sm" style="border:1px solid ${stc[st]}44"><div class="flex items-start justify-between mb-3"><div class="flex-1 min-w-0 pr-2"><h5 class="font-bold text-gray-800 text-sm truncate">${s.name}</h5><p class="text-xs text-gray-400 mt-0.5">Min: ${s.threshold} ${s.unit}</p></div><span class="text-xs font-semibold px-2 py-1 rounded-full flex-shrink-0" style="background:${stb[st]};color:${stc[st]}">${stl[st]}</span></div><div class="mb-3"><p class="text-3xl font-extrabold" style="color:${stc[st]}">${s.qty}</p><p class="text-xs text-gray-400">${s.unit}</p></div><div class="bg-gray-100 rounded-full h-2 mb-4"><div class="h-2 rounded-full" style="width:${Math.min(100,r*50)}%;background:${stc[st]};transition:width 0.5s"></div></div><div class="flex gap-2"><button onclick="openStokModal('${s.id}')" class="flex-1 py-2 rounded-lg text-xs font-semibold" style="background:#dbeafe;color:#1d4ed8">✏️ Edit</button><button onclick="deleteStok('${s.id}')" class="py-2 px-3 rounded-lg text-xs font-semibold" style="background:#fee2e2;color:#dc2626">🗑️</button></div></div>`;
+  }).join('');
+}
+function openStokModal(id){document.getElementById('stok-modal-title').textContent=id?'Edit Bahan Baku':'Tambah Bahan Baku';if(id){const s=DB.stock.find(s=>s.id===id);if(!s)return;document.getElementById('sf-id').value=s.id;document.getElementById('sf-name').value=s.name;document.getElementById('sf-unit').value=s.unit;document.getElementById('sf-qty').value=s.qty;document.getElementById('sf-threshold').value=s.threshold;}else{document.getElementById('sf-id').value='';document.getElementById('stok-form').reset();}openModal('stok-modal');}
+async function saveStokItem(e){e.preventDefault();const id=document.getElementById('sf-id').value;const data={id:id||'s-'+Date.now(),name:document.getElementById('sf-name').value.trim(),unit:document.getElementById('sf-unit').value.trim(),qty:parseFloat(document.getElementById('sf-qty').value)||0,threshold:parseFloat(document.getElementById('sf-threshold').value)||0};if(id){const i=DB.stock.findIndex(s=>s.id===id);if(i>-1)DB.stock[i]=data;}else DB.stock.push(data);closeModal('stok-modal');renderStok();await saveConfig();showToast(id?'Diperbarui':'Ditambahkan','📦');}
+async function deleteStok(id){const s=DB.stock.find(s=>s.id===id);if(!s||!confirm(`Hapus "${s.name}"?`))return;DB.stock=DB.stock.filter(s=>s.id!==id);renderStok();await saveConfig();showToast('Dihapus','🗑️');}
+function openRestockModal(){document.getElementById('restock-form-body').innerHTML=DB.stock.map(s=>`<div class="flex items-center gap-3"><label class="flex-1 text-sm font-medium text-gray-700">${s.name} <span class="text-xs text-gray-400">(${s.qty} ${s.unit})</span></label><input type="number" id="rs-${s.id}" min="0" step="0.01" placeholder="Tambah" class="w-24 px-3 py-2 rounded-xl border text-sm text-right" style="border-color:#fde8c8"/><span class="text-xs text-gray-400 w-8">${s.unit}</span></div>`).join('');openModal('restock-modal');}
+async function saveRestock(){let ch=0;DB.stock.forEach(s=>{const el=document.getElementById('rs-'+s.id);if(el&&el.value&&parseFloat(el.value)>0){s.qty=Math.round((s.qty+parseFloat(el.value))*100)/100;ch++;}});closeModal('restock-modal');renderStok();await saveConfig();showToast(ch?`${ch} bahan diperbarui`:'Tidak ada perubahan',ch?'📦':'⚠️');}
+
+function setLapPeriod(p){lapPeriod=p;['week','month','custom'].forEach(x=>{const b=document.getElementById('btn-'+x);if(!b)return;if(x===p){b.style.background='var(--dark)';b.style.color='white';}else{b.style.background='';b.style.color='';if(!b.className.includes('bg-gray-100'))b.className+=' bg-gray-100 text-gray-600';}});document.getElementById('custom-date-range').classList.toggle('hidden',p!=='custom');if(p!=='custom')refreshLaporan();}
+function getDateRange(){const t=new Date(),ts=t.toISOString().split('T')[0];if(lapPeriod==='week'){const f=new Date(t);f.setDate(t.getDate()-6);return[f.toISOString().split('T')[0],ts];}if(lapPeriod==='month'){const f=new Date(t);f.setDate(1);return[f.toISOString().split('T')[0],ts];}return[document.getElementById('lap-date-from').value||ts,document.getElementById('lap-date-to').value||ts];}
+function refreshLaporan(){
+  const [from,to]=getDateRange(),trxs=DB.transactions.filter(t=>t.date>=from&&t.date<=to);
+  const rev=trxs.reduce((s,t)=>s+t.total,0),avg=trxs.length?rev/trxs.length:0;
+  document.getElementById('lap-total-rev').textContent=formatRp(rev);document.getElementById('lap-total-trx').textContent=trxs.length;document.getElementById('lap-avg-order').textContent=formatRp(avg);
+  const days=[],cur=new Date(from),end=new Date(to);while(cur<=end){days.push(cur.toISOString().split('T')[0]);cur.setDate(cur.getDate()+1);}
+  const dlbls=days.map(d=>new Date(d).toLocaleDateString('id-ID',{day:'numeric',month:'short'})),ddata=days.map(d=>trxs.filter(t=>t.date===d).reduce((s,t)=>s+t.total,0));
+  if(lapChartBar){lapChartBar.destroy();lapChartBar=null;}const c1=document.getElementById('chart-lap-daily');
+  if(c1)lapChartBar=new Chart(c1,{type:'bar',data:{labels:dlbls,datasets:[{label:'Revenue',data:ddata,backgroundColor:'#F5A623',borderColor:'#7C3A00',borderWidth:2,borderRadius:6}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>formatRp(c.raw)}}},scales:{y:{ticks:{callback:v=>formatRp(v),font:{size:9}},grid:{color:'#fde8c8'}},x:{grid:{display:false},ticks:{font:{size:9}}}}}});
+  const catRev={};trxs.forEach(t=>t.items.forEach(i=>{const p=DB.products.find(p=>p.id===i.productId);const cat=p?p.category:'Lainnya';catRev[cat]=(catRev[cat]||0)+i.price*i.qty;}));
+  if(lapChartPie){lapChartPie.destroy();lapChartPie=null;}const c2=document.getElementById('chart-lap-pie');
+  if(c2)lapChartPie=new Chart(c2,{type:'pie',data:{labels:Object.keys(catRev),datasets:[{data:Object.values(catRev),backgroundColor:['#F5A623','#7C3A00','#D4720A','#4CAF50','#2196F3'],borderWidth:3,borderColor:'white'}]},options:{responsive:true,maintainAspectRatio:false,plugins:{tooltip:{callbacks:{label:c=>c.label+': '+formatRp(c.raw)}}}}});
+  const pc={};trxs.forEach(t=>t.items.forEach(i=>{pc[i.name]=(pc[i.name]||0)+i.qty;}));const top=Object.entries(pc).sort((a,b)=>b[1]-a[1]).slice(0,10);
+  if(lapChartTop){lapChartTop.destroy();lapChartTop=null;}const c3=document.getElementById('chart-lap-top');
+  if(c3)lapChartTop=new Chart(c3,{type:'bar',data:{labels:top.map(p=>p[0]),datasets:[{label:'Qty',data:top.map(p=>p[1]),backgroundColor:'#7C3A00',borderRadius:6}]},options:{responsive:true,maintainAspectRatio:false,indexAxis:'y',plugins:{legend:{display:false}},scales:{x:{grid:{color:'#fde8c8'},ticks:{font:{size:9}}},y:{grid:{display:false},ticks:{font:{size:9}}}}}});
+  const hr=Array(24).fill(0),ht=Array(24).fill(0);trxs.forEach(t=>{const h=parseInt((t.time||'00:00').split(':')[0]);if(h>=0&&h<24){hr[h]+=t.total;ht[h]++;}});
+  const ph=hr.indexOf(Math.max(...hr)),hc=hr.map((_,i)=>i===ph&&hr[i]>0?'#7C3A00':'#F5A623'),hl=Array.from({length:24},(_,i)=>String(i).padStart(2,'0')+':00');
+  if(lapChartHourly){lapChartHourly.destroy();lapChartHourly=null;}const c4=document.getElementById('chart-lap-hourly');
+  if(c4)lapChartHourly=new Chart(c4,{type:'bar',data:{labels:hl,datasets:[{label:'Revenue',data:hr,backgroundColor:hc,borderRadius:4}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:ctx=>`${formatRp(ctx.raw)} · ${ht[ctx.dataIndex]} transaksi`}}},scales:{y:{ticks:{callback:v=>v>=1000?'Rp '+(v/1000).toFixed(0)+'rb':'Rp '+v,font:{size:9}},grid:{color:'#fde8c8'}},x:{grid:{display:false},ticks:{font:{size:8},maxRotation:45}}}}});
+  const sorted=[...trxs].sort((a,b)=>{const va=trxSortField==='total'?a.total:a.timestamp,vb=trxSortField==='total'?b.total:b.timestamp;return trxSortDir==='desc'?(vb>va?1:-1):(va>vb?1:-1);});
+  const tb=document.getElementById('lap-trx-table');
+  if(!sorted.length){tb.innerHTML='<tr><td colspan="4" class="text-center py-8 text-gray-400 text-sm">Tidak ada transaksi</td></tr>';return;}
+  tb.innerHTML=sorted.map(t=>`<tr class="border-t hover:bg-gray-50" style="border-color:#fafafa"><td class="px-4 py-3 text-xs text-gray-500">${t.date} ${t.time}</td><td class="px-4 py-3 text-xs text-gray-700" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${t.items.map(i=>i.name).join(', ')}</td><td class="px-4 py-3 font-semibold text-xs" style="color:var(--dark)">${formatRp(t.total)}</td><td class="px-4 py-3 text-xs text-gray-400">${t.items.reduce((s,i)=>s+i.qty,0)} item</td></tr>`).join('');
+}
+function sortTrx(f){if(trxSortField===f)trxSortDir=trxSortDir==='asc'?'desc':'asc';else{trxSortField=f;trxSortDir='desc';}refreshLaporan();}
+
+function loadSettings(){document.getElementById('setting-store-name').value=DB.settings.storeName||'Mie Ayam Navilla';document.getElementById('setting-wa-number').value=DB.settings.waNumber||'';document.getElementById('setting-reminder').checked=!!DB.settings.reminder;const tt=document.getElementById('toggle-track');if(tt)tt.style.background=DB.settings.reminder?'var(--dark)':'';updateFBBadge(true);}
+async function saveSettings(){DB.settings.storeName=document.getElementById('setting-store-name').value||'Mie Ayam Navilla';DB.settings.waNumber=document.getElementById('setting-wa-number').value.replace(/\D/g,'');DB.settings.reminder=document.getElementById('setting-reminder').checked;await saveConfig();if(DB.settings.reminder)scheduleReminder();showToast('Pengaturan disimpan','✅');}
+document.addEventListener('change',e=>{if(e.target.id==='setting-reminder'){const tt=document.getElementById('toggle-track');if(tt)tt.style.background=e.target.checked?'var(--dark)':'';}});
+
+function openWAModal(){const today=todayStr(),tt=DB.transactions.filter(t=>t.date===today);const rev=tt.reduce((s,t)=>s+t.total,0),avg=tt.length?rev/tt.length:0;const pc={};tt.forEach(t=>t.items.forEach(i=>{pc[i.name]=(pc[i.name]||0)+i.qty;}));const top3=Object.entries(pc).sort((a,b)=>b[1]-a[1]).slice(0,3);const msg=['🍜 *Ringkasan Harian Mie Ayam Navilla*','📅 '+new Date().toLocaleDateString('id-ID',{weekday:'long',day:'numeric',month:'long',year:'numeric'}),'','💰 *Revenue:* '+formatRp(rev),'🧾 *Transaksi:* '+tt.length,'📊 *Avg. Order:* '+formatRp(avg),'','🏆 *Top Menu:*',...(top3.length?top3.map((p,i)=>`${i+1}. ${p[0]} (${p[1]} porsi)`):['Belum ada'])].join('\n');document.getElementById('wa-message-preview').textContent=msg;openModal('wa-modal');}
+function sendWA(){window.open('https://wa.me/'+DB.settings.waNumber+'?text='+encodeURIComponent(document.getElementById('wa-message-preview').textContent),'_blank');closeModal('wa-modal');}
+function copyWA(){navigator.clipboard.writeText(document.getElementById('wa-message-preview').textContent).then(()=>showToast('Pesan disalin!','📋'));closeModal('wa-modal');}
+
+function makePDFHeader(doc,title,sub){doc.setFillColor(124,58,0);doc.rect(0,0,210,38,'F');doc.setFontSize(22);doc.setTextColor(255,255,255);doc.setFont(undefined,'bold');doc.text('MIE AYAM NAVILLA',15,22);doc.setFontSize(10);doc.setFont(undefined,'normal');doc.text(title,15,30);if(sub){doc.setFontSize(9);doc.setTextColor(245,166,35);doc.text(sub,15,36);}doc.setTextColor(60,60,60);}
+function exportStokPDF(){const {jsPDF}=window.jspdf;const doc=new jsPDF();makePDFHeader(doc,'Daftar Stok Bahan Baku',`Dicetak: ${new Date().toLocaleDateString('id-ID',{day:'2-digit',month:'long',year:'numeric'})}`);const rows=DB.stock.map(s=>{const st=s.qty<=s.threshold?'KRITIS':s.qty<=s.threshold*2?'HAMPIR HABIS':'AMAN';return[s.name,s.qty+' '+s.unit,s.threshold+' '+s.unit,st];});doc.autoTable({startY:44,head:[['Bahan Baku','Stok Saat Ini','Threshold','Status']],body:rows,headStyles:{fillColor:[124,58,0],textColor:255,fontStyle:'bold',fontSize:9},bodyStyles:{fontSize:8},didParseCell:data=>{if(data.section==='body'&&data.column.index===3){if(data.cell.raw==='KRITIS')data.cell.styles.textColor=[220,38,38];else if(data.cell.raw==='HAMPIR HABIS')data.cell.styles.textColor=[202,138,4];else data.cell.styles.textColor=[22,163,74];data.cell.styles.fontStyle='bold';}}});doc.save(`Navilla_Stok_${todayStr()}.pdf`);showToast('PDF stok diexport','📄');}
+function exportLaporanPDF(){const {jsPDF}=window.jspdf;const doc=new jsPDF();const [from,to]=getDateRange();const trxs=DB.transactions.filter(t=>t.date>=from&&t.date<=to);const rev=trxs.reduce((s,t)=>s+t.total,0),avg=trxs.length?rev/trxs.length:0;makePDFHeader(doc,'Laporan Periode',`${from} s/d ${to}`);let y=48;doc.setFontSize(9);doc.setTextColor(60,60,60);doc.text(`Total Revenue: ${formatRp(rev)}  ·  Transaksi: ${trxs.length}  ·  Avg: ${formatRp(avg)}`,15,y);y+=12;if(trxs.length){doc.setFontSize(10);doc.setFont(undefined,'bold');doc.setTextColor(124,58,0);doc.text('Riwayat Transaksi',15,y);y+=4;const rows=trxs.map((t,i)=>[i+1,t.date+' '+t.time,t.items.map(it=>it.name).join(', ').substring(0,50),t.items.reduce((s,it)=>s+it.qty,0),formatRp(t.total)]);doc.autoTable({startY:y,head:[['No','Waktu','Produk','Items','Total']],body:rows,headStyles:{fillColor:[124,58,0],textColor:255,fontStyle:'bold',fontSize:9},bodyStyles:{fontSize:7},columnStyles:{1:{cellWidth:28},2:{cellWidth:70}}});y=doc.lastAutoTable.finalY+10;}doc.setFontSize(7);doc.setTextColor(150);doc.text(`Dicetak dari Dashboard Navilla — ${new Date().toLocaleString('id-ID')}`,15,y);doc.save(`Navilla_Laporan_${from}_${to}.pdf`);showToast('Laporan PDF diexport','📄');}
+function exportCSV(){const [from,to]=getDateRange();const trxs=DB.transactions.filter(t=>t.date>=from&&t.date<=to);const rows=[['No','Tanggal','Waktu','Produk','Qty','Harga Satuan','Subtotal']];trxs.forEach((t,i)=>t.items.forEach(it=>rows.push([i+1,t.date,t.time,it.name,it.qty,it.price,it.price*it.qty])));const blob=new Blob([rows.map(r=>r.join(',')).join('\n')],{type:'text/csv;charset=utf-8;'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`Navilla_Transaksi_${from}_${to}.csv`;a.click();showToast('CSV diexport','📊');}
+
+function scheduleReminder(){const now=new Date(),t=new Date(now);t.setHours(21,0,0,0);if(t<=now)t.setDate(t.getDate()+1);setTimeout(()=>{if(DB.settings&&DB.settings.reminder)openWAModal();},t-now);}
+
+document.addEventListener('DOMContentLoaded',async()=>{
+  await loadDB();refreshDashboard();if(DB.settings&&DB.settings.reminder)scheduleReminder();
+});
+window.addEventListener('resize',()=>{if(currentPage==='kasir')applyKasirLayout();});
+</script>
+</body>
+</html>
